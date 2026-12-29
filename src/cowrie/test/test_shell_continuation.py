@@ -10,7 +10,9 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from unittest import mock
 
+from cowrie.shell.bashparse import BashParser
 from cowrie.shell.protocol import HoneyPotInteractiveProtocol
 from cowrie.test.configoverride import override_option
 from cowrie.test.fake_server import FakeAvatar, FakeServer
@@ -180,6 +182,46 @@ class ShellContinuationTests(unittest.TestCase):
         self.assert_continues(b"if false")
         self.assertEqual(
             self.line(b"then echo no; else echo yes; fi"), b"yes\n" + PROMPT
+        )
+
+    def test_plain_lines_in_an_open_construct_are_not_parsed_again(self) -> None:
+        """A line of plain words cannot close an open construct, so it is
+        stored without parsing all the lines before it again."""
+        self.assertEqual(self.line(b"if true; then"), PS2)
+        real_parse = BashParser.parse
+        with mock.patch.object(
+            BashParser, "parse", autospec=True, side_effect=real_parse
+        ) as parse:
+            for _ in range(200):
+                self.assertEqual(self.line(b":"), PS2)
+            self.assertEqual(self.line(b"fi"), PROMPT)
+        self.assertLessEqual(parse.call_count, 2)
+
+    def test_plain_lines_inside_open_constructs_run_on_close(self) -> None:
+        self.assert_continues(b"if true; then", b"echo one", b"echo $HOME")
+        self.assertEqual(self.line(b"fi"), b"one\n/root\n" + PROMPT)
+        self.assert_continues(b"for i in 1 2; do", b"echo hi")
+        self.assertEqual(self.line(b"done"), b"hi\nhi\n" + PROMPT)
+        self.assert_continues(b"f() {", b"echo in f")
+        self.assertEqual(self.line(b"}; f"), b"in f\n" + PROMPT)
+        self.assert_continues(b"echo 'a", b"b")
+        self.assertEqual(self.line(b"c'"), b"a\nb\nc\n" + PROMPT)
+
+    def test_a_plain_line_after_a_trailing_operator_completes_it(self) -> None:
+        self.assert_continues(b"true &&")
+        self.assertEqual(self.line(b":"), PROMPT)
+
+    def test_a_construct_that_needs_a_keyword_parses_every_line(self) -> None:
+        """The probe rejects these states, so an invalid plain line is still
+        reported on the line that holds it, as bash does."""
+        self.assert_continues(b"for i")
+        self.assertEqual(
+            self.line(b"foo"),
+            b"-bash: syntax error near unexpected token `foo'\n" + PROMPT,
+        )
+        self.assert_continues(b"case x in")
+        self.assertEqual(
+            self.line(b"foo"), b"-bash: syntax error: unexpected end of file\n" + PROMPT
         )
 
 

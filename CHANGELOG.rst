@@ -126,6 +126,11 @@ Unreleased
   instead of parsing the whole buffer again for each one, which took
   minutes. ``[shell] max_heredoc_size`` limits all bodies of one input
   together. Reported by Vesselin Bontchev (@vbontchev) in #40716.
+* Lines of plain words inside an open ``if``, loop, function or other
+  compound command are buffered until a line that can close it arrives,
+  instead of parsing all the earlier lines again for each one. Before,
+  the cost grew with the square of the lines typed, and a few hundred
+  lines of ``:`` kept a connection busy for tens of seconds. Fixes #40890.
 
 **DEPENDENCIES:**
 

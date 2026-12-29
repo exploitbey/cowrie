@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 
     from twisted.python.failure import Failure
 
+    from cowrie.shell.bashparse import Incomplete
     from cowrie.shell.prescan import HereDoc
 
 from twisted.internet.defer import Deferred, succeed
@@ -541,7 +542,12 @@ class HoneyPotShell:
             first_line = self._pending.first_line
             result = self.bashparser.parse(text, first_line=first_line)
             if result.incomplete:
-                self._pending.await_heredocs(result.incomplete.heredocs)
+                self._pending.await_incomplete(
+                    result.incomplete,
+                    plain_lines_ok=self._accepts_plain_line(
+                        result.incomplete, text, first_line
+                    ),
+                )
                 if run:
                     self.showPrompt()
                 return
@@ -553,6 +559,27 @@ class HoneyPotShell:
         self._queue_statements(queued, text, first_line)
         if run:
             self._advance()
+
+    # Openers after which a plain line is content or a complete command and
+    # cannot close the construct.
+    _PLAIN_OPENERS = frozenset({'"', "'", "`", "(", ")", "}"})
+
+    def _accepts_plain_line(
+        self, incomplete: Incomplete, text: str, first_line: int
+    ) -> bool:
+        """Whether a line of plain words can be stored without parsing the
+        open construct again. Inside a quote, substitution or group it
+        cannot close anything; for a compound command or a trailing operator
+        the parser decides: if adding a plain probe line leaves the input
+        incomplete, a plain line is part of the open construct. A construct
+        that needs a keyword or a punctuation token after a plain line
+        rejects the probe, so its lines are still parsed one by one."""
+        if incomplete.opener in self._PLAIN_OPENERS:
+            return True
+        if incomplete.opener or incomplete.heredocs:
+            return False
+        probe = self.bashparser.parse(text + ":\n", first_line=first_line)
+        return probe.incomplete is not None
 
     def _flush_pending(self) -> None:
         """Stdin ended inside a construct: run the buffered lines as they
